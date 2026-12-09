@@ -1,0 +1,98 @@
+name: DrumAid
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+# local.xcconfig (untracked; written by setup.sh / build.sh) holds DEVELOPMENT_TEAM and DRUMAID_BUNDLE_ID for ALL targets,
+# so regenerating the project never loses your signing team.
+configFiles:
+  Debug: local.xcconfig
+  Release: local.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CODE_SIGN_STYLE: Automatic
+  configs:
+    Debug:
+      # Keep Debug builds fast: the overlap-add loops are plain Swift.
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+
+targets:
+  DrumAid:
+    type: application
+    platform: iOS
+    sources:
+      - path: DrumAid
+      # The compiled Core ML model (created by ./setup.sh) is copied into the
+      # bundle as a plain folder: Bundle/Models/htdemucs.mlmodelc
+      - path: Models
+        type: folder
+        buildPhase: resources
+        optional: true
+    info:
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: DrumAid
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        # iPad: all orientations (the Study page uses the width: more bars per line in the notation)
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Keep playing with the screen locked
+        UIBackgroundModes:
+          - audio
+        # Lets you see Documents/Stems in the Files app (On My iPhone > DrumAid)
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DRUMAID_BUNDLE_ID)
+        # App icon: DrumAid/Assets.xcassets/AppIcon.appiconset (tools/make_app_icon.py draws the PNG)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+
+  DrumAidTests:
+    type: bundle.unit-test
+    platform: iOS
+    # Logic tests: the pure Core files are compiled straight into the test bundle (no app launch).
+    sources:
+      - path: Tests
+        excludes:
+          - TestData
+      - path: DrumAid/Core
+      - path: Tests/TestData
+        type: folder
+        buildPhase: resources
+      # the shipped ADTOF model, compiled at test time to check Core ML against the PyTorch reference
+      - path: ModelSources
+        type: folder
+        buildPhase: resources
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DRUMAID_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  DrumAid:
+    build:
+      targets:
+        DrumAid: all
+        DrumAidTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - DrumAidTests

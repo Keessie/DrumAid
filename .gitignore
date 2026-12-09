@@ -1,0 +1,7 @@
+.cache/
+build/
+DrumAid.xcodeproj/
+Config/Info.plist
+Models/*.mlmodelc
+.DS_Store
+local.xcconfig
