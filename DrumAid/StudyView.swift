@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Approximate rendered height of a `StudyBarRow` (header + 78 pt grid + paddings). The dim placeholders that stand in
+/// for missing bars use it: a flexible frame would collapse under a scrolling list's indefinite height proposal (the
+/// v19 notation-collapse trap).
+let studyRowPlaceholderHeight: CGFloat = 110
+
 /// Page 3: study. Every bar as a drum grid with the transcribed hits placed on the bar's beat grid, the beat-grid tools
 /// (to see and fix whether the hits line up with the detected beats) and full note editing. The playback controls are
 /// docked at the bottom.
@@ -78,13 +83,15 @@ struct StudyView: View {
         ScrollViewReader { proxy in
             TrackedScroll(driver: scroller) {
                 LazyVStack(spacing: 6) {
-                    ForEach(0..<engine.bars.count, id: \.self) { index in
-                        StudyBarRow(engine: engine, index: index, shade: loopShade(index))
-                            .id(index)
-                            .background(GeometryReader { geo in
-                                Color.clear.preference(key: BarFramesKey.self,
-                                                       value: [index: geo.frame(in: .named("gridContent"))])
-                            })
+                    // two bars per row (v21): the first carries the lane legend, the second a narrow gutter.
+                    // The ROW carries the id Follow scrolls to: it must be a direct LazyVStack child - an id
+                    // nested inside the row was not resolved by proxy.scrollTo (the v21 follow regression).
+                    ForEach(0..<pairCount, id: \.self) { row in
+                        HStack(spacing: 6) {
+                            barSlot(row * 2, laneLabels: true)
+                            barSlot(row * 2 + 1, laneLabels: false)
+                        }
+                        .id(row)
                     }
                 }
                 .padding(.bottom, 12)
@@ -93,8 +100,11 @@ struct StudyView: View {
                 // press and hold a bar, then drag over the bars: that is the section repeat (whole bars); the list autoscrolls
                 .loopSelection(space: "gridContent",
                                barAt: { point in
-                                   frameStore.frames.first { point.y >= $0.value.minY && point.y <= $0.value.maxY + 6 }?.key
+                                   // paired bars share a row: require the point inside the frame in BOTH axes
+                                   // (dx stays under half the 6 pt column gap so neighbours cannot both match)
+                                   frameStore.frames.first { $0.value.insetBy(dx: 2, dy: 3).contains(point) }?.key
                                },
+                               barCount: engine.bars.count,
                                scroller: scroller,
                                draft: $draftLoop,
                                onCommit: { engine.setLoop(from: $0.lowerBound, to: $0.upperBound) })
@@ -106,11 +116,41 @@ struct StudyView: View {
             .onChange(of: engine.currentBarIndex) { _, newIndex in
                 if follow && newIndex >= 0 && draftLoop == nil {
                     withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(max(newIndex, 0), anchor: .top)
+                        // row granularity, like the notation list: bar i lives in row i / 2
+                        proxy.scrollTo(max(newIndex, 0) / 2, anchor: .top)
                     }
                 }
             }
         }
+    }
+
+    /// One slot of a paired row: the Study row itself (the first of a pair carries the lane legend), or a dim
+    /// placeholder when the song ends mid-row. Follow scrolls to the ROW (its `.id` above), not to these slots;
+    /// the frame preference feeds the loop-drag hit-test.
+    @ViewBuilder
+    private func barSlot(_ index: Int, laneLabels: Bool) -> some View {
+        if index < engine.bars.count {
+            StudyBarRow(engine: engine, index: index, shade: loopShade(index), laneLabels: laneLabels)
+                .frame(maxWidth: .infinity)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: BarFramesKey.self,
+                                           value: [index: geo.frame(in: .named("gridContent"))])
+                })
+        } else {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Theme.surface.opacity(0.5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Theme.separator.opacity(0.6), lineWidth: 0.5)
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: studyRowPlaceholderHeight)
+        }
+    }
+
+    /// Two bars per row (v21).
+    private var pairCount: Int {
+        (engine.bars.count + 1) / 2
     }
 
     private func loopShade(_ index: Int) -> LoopShade {
@@ -169,6 +209,7 @@ struct StudyBarRow: View {
     @ObservedObject var engine: PlayerEngine
     let index: Int
     var shade: LoopShade = .none
+    var laneLabels: Bool = true
 
     private var shadeColor: Color {
         switch shade {
@@ -213,6 +254,7 @@ struct StudyBarRow: View {
                       beatTimes: engine.beatTimesInBar(index),
                       ternary: engine.song?.isTernary ?? false,
                       accentSlot: engine.accentSlot(inBar: index),
+                      laneLabels: laneLabels,
                       playhead: isCurrent ? engine.position : nil,
                       onTap: { engine.seekToBar(index) })
                 .frame(height: 78)
@@ -242,10 +284,11 @@ struct StudyGrid: View {
     let beatTimes: [Double]        // beats in the bar + the bar's end
     let ternary: Bool
     var accentSlot: Int? = nil     // slot of the metronome's high beep; nil = on the downbeat
+    var laneLabels: Bool = true    // false = no Cy/HH/TT/SD/BD column (bars side by side share one legend)
     let playhead: Double?
     var onTap: (() -> Void)? = nil
 
-    private let gutter: CGFloat = 22
+    private var gutter: CGFloat { laneLabels ? 22 : 5 }
     private let topPad: CGFloat = 9          // room for the beat-1 dot above the lanes
 
     var body: some View {
@@ -267,8 +310,10 @@ struct StudyGrid: View {
             for row in 0..<5 {
                 let cls = 4 - row
                 let y = topPad + CGFloat(row) * laneH
-                ctx.draw(Text(DrumClass.shortNames[cls]).font(.system(size: 8, weight: .semibold)).foregroundColor(Theme.chrome),
-                         at: CGPoint(x: gutter / 2, y: y + laneH / 2), anchor: .center)
+                if laneLabels {
+                    ctx.draw(Text(DrumClass.shortNames[cls]).font(.system(size: 8, weight: .semibold)).foregroundColor(Theme.chrome),
+                             at: CGPoint(x: gutter / 2, y: y + laneH / 2), anchor: .center)
+                }
                 var line = Path()
                 line.move(to: CGPoint(x: gutter, y: y + laneH))
                 line.addLine(to: CGPoint(x: size.width, y: y + laneH))

@@ -414,3 +414,50 @@ project no longer loses them.
   Re-detecting beats, Reset all alignment and a fresh analysis clear the accent shift. Tests: `AccentLabelTests`.
   (Before v17 the metronome `-beat/+beat` re-labelled the downbeat, which moved the bar lines and the notes' placement;
   that is still what "Beat 1 = here" does.)
+
+### v18
+* **Loop selection defaults to 8 bars**: press and hold a bar (Study grid or notation) and `LoopSelection.defaultBars` (8) bars
+  starting at the pressed bar are highlighted right away; dragging adjusts the range exactly (any size, fewer included), and
+  releasing without dragging loops those 8 bars. The default is clamped near the end of the song; the autoscroll during the drag
+  follows the same rule (`LoopSelectionDriver.applyDraft`). The hint line was updated.
+* **Player page**: the big bar counter and the draggable "next four bars" strip (`BarLane`, snap picker, `laneSnapKey`) are gone.
+  In their place: a small bar-counter row (number in the note colour + beat dots) and the **current and next bar as full Study
+  rows** - `StudyBarRow` reused verbatim, so same looks and same taps (header/top = note editor, grid = jump to the bar, loop
+  shading included). During the count-in bars 1-2 show; near the end of the song the second slot is a placeholder. The timeline
+  (flags + density scrubber) remains the whole-song navigation.
+
+### v19
+* **Player page rearranged**: the whole-song timeline (flags + density scrubber) is now the top card; below it a second card
+  with the beat dots, a **Grid | Notation picker** (`playerShowsNotation`) and the current + next bar - Grid rows as before, or
+  the same two bars as **one line of notation** (`NotationPairView`: same painter, taps - top area = note editor, rest = jump -
+  playhead and loop shading as Study). The big bar counter is gone (the rows carry the bar numbers). The stem mixer stays at the bottom.
+* **Transcription -beat/+beat no longer shifts the hits against the audio.** Those buttons moved to the Align panel's
+  **Downbeat** row (next to "Beat 1 = here"): `-beat/+beat` choose which beat is *shown* as "1" - bar lines, bar numbers, the
+  notes' place in the bars, the loops' content and the drawn playhead follow, while every audio timing (hit times, hit ticks,
+  clicks) stays put. That is the fix for a song whose upbeat is drawn as beat 1 but really is beat 3. The high beep follows the
+  new downbeat unless the metronome row has its own accent shift. The Transcription row keeps its fine ms slider
+  (`hitOffsetMs`); a stored whole-beat hit shift (`hitBeatShift`) still applies to songs that have one, but has no buttons now.
+
+### v20
+* **Align panel**: the Downbeat row is gone ("Beat 1 = here" / "Bar 1 = here" removed at the user's request). The view-only
+  downbeat step moved onto the **Transcription timing** slider: its `-beat/+beat` choose which beat is shown as "1" (bar lines,
+  bar numbers, note slots, loops and the drawn playhead follow; every audio timing stays put); greyed out without detected beats.
+* **Player bars area**: shows **three bars** when the card is wide enough (~300 pt up: most phones in portrait, the iPad), two
+  below that. Only the first bar draws the lane legend (`StudyGrid.laneLabels`; the others use a narrow gutter), which is what
+  makes three fit. Empty slots past the end of the song are placeholders.
+* **Player notation mode** follows the same count (`NotationPairView.barsInView`; the staff space scales with it - on a phone
+  three bars clamp the space to its floor of 5, so dense bars get tighter).
+* Kick lane label renamed **KD → BD** (`DrumClass.shortNames`; display and transcription log only).
+* Play-lag triage (user-reported, startup only): diffed against `DrumAid-v16.zip` - the audio path (PlayerEngine transport/start/
+  preload/scheduling, `PlaybackTiming`/`MediaSchedule`) is unchanged since v16; closed by the user ("more responsive now").
+
+### v21
+* **Player**: always exactly **three bars** (Grid rows or the notation line) - the adaptive measured 2-or-3 of v20 is gone
+  (user decision). Past the end of the song the extra slots are placeholders with a fixed height (`studyRowPlaceholderHeight`;
+  a flexible frame would collapse under the page ScrollView's indefinite proposal - the v19 trap).
+* **Study grid**: **two bars side by side** per row instead of one full-width bar; the first of a pair carries the lane legend,
+  the second a narrow gutter. The loop-drag hit-test now requires the point inside a bar's frame in BOTH axes (`insetBy(dx: 2,
+  dy: 3)` - dx stays under half the 6 pt column gap), because paired bars share a y-band. Per-bar `.id`s keep follow-scroll
+  working. Beat area per bar drops to ~150 pt on a phone - dense 16th bars get tight.
+* **Study notation**: **three bars per line at every width** - `NotationListView` pins `perSystem = 3` with the staff space
+  from the plan formula pinned at 3 (clamped 5...11, same math as the Player's pair view); on a phone the floor of 5 applies.

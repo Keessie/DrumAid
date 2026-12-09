@@ -42,7 +42,6 @@ enum AppSettings {
     static let autoTranscribeKey = "autoTranscribe"
     static let timelineStyleKey = "timelineStyle"      // "density" or "plain"
     static let metronomeOnKey = "metronomeOn"
-    static let laneSnapKey = "laneSnap"                // bars: 1, 4, 8 or 16
     static let hitOffsetMsKey = "hitOffsetMs"          // added to transcribed hit times for display / export
     /// Fine-tune of the MOVING PLAYHEAD only (ms): clicks and hit ticks go through the same audio path as the music and need no calibration.
     static let displayDelayMsKey = "playheadDelayMs"
@@ -64,7 +63,6 @@ enum AppSettings {
             autoTranscribeKey: true,
             timelineStyleKey: "density",
             metronomeOnKey: false,
-            laneSnapKey: 1,
             hitOffsetMsKey: defaultHitOffsetMs,
             displayDelayMsKey: 0.0,
             keepSourceKey: false

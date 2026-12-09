@@ -75,6 +75,57 @@ bar / 4 / 8 / 16 by displayed bar numbers. Density timeline replaces the slider 
 Do not keep a copy of imported audio. Notes stay in place on re-processing (time anchored). Mini notation in the Player is paused.
 
 ## 8. Open problems
+* v21: layout counts per user decision. Player: fixed 3 bars (the v20 PracticeWidthKey/practiceWidth measurement is REMOVED;
+  barsShown = constant 3; placeholder now fixed-height studyRowPlaceholderHeight ~110 = header + 78 grid + paddings, defined
+  file-scope in StudyView.swift and shared). Study grid: barList renders PAIRS (HStack of two barSlots per row; per-bar .id kept
+  for follow-scroll; slot 0 laneLabels, slot 1 narrow gutter; odd last bar = placeholder). Loop-drag barAt switched from the
+  y-only test to point-in-frame in BOTH axes (insetBy dx:2 dy:3) - with pairs sharing a row the old test was ambiguous. Study
+  notation: NotationListView pins perSystem = 3 at every width (space = clamp(width/(25*3+9), 5, 11); the plan let is gone -
+  NotationLayout.plan itself still exists for other users). NOT compiled, NOT run on device. VERIFY: study pairs - loop-drag
+  picks the right bar (incl. at the row seam and over the placeholder), follow-scroll lands correctly, autoscroll works; player
+  shows 3 bars in both modes with full-height placeholders at the song end; notation 3/line legible on dense bars (phone floor
+  space 5); odd-bar rows look right on both pages; study header/note editor untouched.
+  BUGFIX (before any device run): follow died in the grid view - v21 put .id on the StudyBarRow NESTED inside the row
+  HStack, which proxy.scrollTo does not reliably resolve through a lazy row; follow now targets the row itself (.id(row)
+  on the direct LazyVStack child, scrollTo(newIndex/2) - the pattern NotationListView's working follow already uses).
+  VERIFY: follow tracks the current bar while playing, including across pair rows.
+* v20: Align panel - Downbeat row removed (Beat 1 = here / Bar 1 = here gone per user; setDownbeatHere/setBarNumberHere have no
+  UI left, so barShift can no longer be changed from the app); the Transcription timing slider's -beat/+beat now do the
+  view-only downbeat step (PlayerEngine.shiftDownbeat; greyed out via TimingSlider.beatButtonsEnabled for manual grids). Player
+  bars area: adaptive 2-3 bars (PracticeWidthKey measures the card width; >= 300 pt -> 3); StudyGrid/StudyBarRow gained
+  laneLabels (legend only on the first bar, gutter 22 -> 5 otherwise); NotationPairView takes barsInView (the space formula is
+  pinned to n, floor 5). shortNames[0] KD -> BD (display/log only; tools/notation_mock.py still prints KD - prototype only).
+  Play-lag report (startup only): the zip-diff vs v16 proved the audio path unchanged (only the accent additions in
+  scheduleClicks); user says it is more responsive now - closed. NOT compiled, NOT run on device. VERIFY: the player shows 3
+  bars with ONE legend (phone + iPad), notation 3 bars legible (dense 16ths?), placeholders at the song end, taps work in both
+  modes; Align: Transcription -beat/+beat steps the shown "1" while clicks/hit ticks stay static, buttons greyed for
+  manual-grid songs; the kick lane reads BD; the Study page is unchanged (single labelled row).
+* v19: Player rearranged + transcription -beat/+beat repurposed (user: the beat buttons must never move the hits relative to
+  audio OR to the playhead - they should change which beat is SHOWN as "1"). Player: timeline card on top; middle card =
+  Grid|Notation picker ("playerShowsNotation", default Grid) + beat dots + current/next bar as StudyBarRows or the new
+  NotationPairView (two bars as one notation line, time signature shown, shared notationPlayheadFraction; Bravura gate like
+  Study); compactCounter removed. Align: Downbeat row gained -beat/+beat wired to the RESTORED PlayerEngine.shiftDownbeat
+  (view-only relabel of detectedBeats via commitDetected); TimingSlider.onBeat is now optional (transcription row hides the
+  beat buttons, plain ms readout; hitValueText gone; shiftHitsByBeat has no UI left but stored hitBeatShift still applies);
+  metronome row unchanged (accent). NOT compiled, NOT run on device. VERIFY: player order/picker/both modes (taps: seek +
+  note editor; playhead follows; last-bar placeholder behaviour; count-in shows bars 1-2); Downbeat -beat/+beat steps the
+  shown "1" without moving clicks/hit ticks (also repeated presses + wrapping; loops keep their bar indices so their CONTENT
+  shifts); metronome accent follows the relabel unless accentBeatShift set; manual-grid songs show no Downbeat row (no step
+  available there); a saved hitBeatShift still offsets the hits.
+  BUGFIX (same build): switching the player to Notation collapsed the card - NotationPairView was a bare GeometryReader, which
+  gets an indefinite height inside the page ScrollView and vanished; it now renders the height-definite NotationSystemView
+  directly and measures the card width with a preference key (the BarFramesKey pattern of StudyView), first pass space = 6 until
+  measured. VERIFY: the notation line appears at full height when the picker flips (phone AND iPad), no visible one-frame jump.
+* v18: loop selection defaults to 8 bars (LoopSelection.defaultBars; the modifier takes barCount and clamps the default near the
+  end; LoopSelectionDriver latches `moved` - while the finger stays on the anchor bar the draft keeps the 8-bar length, once it
+  reaches another bar it tracks the finger exactly; release without dragging commits the default; applies to Study grid AND
+  notation). Player page rebuilt: big counterButton + BarLane (next 4 bars, drag-to-jump, snap picker; laneSnapKey removed from
+  AppSettings) replaced by a compact counter row + the current and next bar as StudyBarRow reuses (header tap = note editor,
+  grid tap = seek, loop shading; count-in shows bars 1-2; last bar gets a placeholder in the second slot). NOT compiled, NOT run
+  on a device. VERIFY: press-and-hold shows an 8-bar draft immediately and drag adjusts both directions (also via autoscroll);
+  release-without-drag = 8-bar loop; clamping at the song end; the player's two half-width rows look right (headers were designed
+  for full width - cramped?), the placeholder matches the row height, the counter/rows follow playback; note editing via header
+  tap opens the editor panel in the player card.
 * v17: app icon (bass drum front view + crossed sticks: tools/make_app_icon.py -> DrumAid/Assets.xcassets/AppIcon.appiconset,
   ASSETCATALOG_COMPILER_APPICON_NAME added to project.yml; NOT built here - user runs ./build.sh regen + build). Metronome /
   transcription separation (user wanted them truly independent): the metronome -beat/+beat now moves only the high beep

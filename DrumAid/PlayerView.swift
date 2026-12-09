@@ -1,20 +1,23 @@
 import SwiftUI
 
-/// Page 2: the player. One combined block (bar counter, beat dots, the next four bars you can drag, and the timeline
-/// with note flags) plus the stem mixer. Playback controls, tempo and metronome live in the dock below.
+/// Page 2: the player. The whole-song timeline on top, then a card with the beat dots and the current + next bar
+/// (Study Grid rows, or the same two bars as one line of notation - a picker switches), then the stem mixer.
+/// Playback controls, tempo and metronome live in the dock below.
 struct PlayerView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var engine: PlayerEngine
 
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
+    @AppStorage("playerShowsNotation") private var showsNotation = false
 
     var body: some View {
         if let song = engine.song {
             ScrollView {
                 VStack(spacing: 16) {
                     header(song)
-                    playbackCard(song)
+                    timelineCard
+                    practiceCard(song)
                     mixerSection
                 }
                 .padding()
@@ -46,12 +49,24 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: Combined playback block
+    // MARK: Whole-song timeline (top)
 
-    private func playbackCard(_ song: Song) -> some View {
+    private var timelineCard: some View {
+        TimelineBar(engine: engine, scrubbing: $scrubbing, scrubValue: $scrubValue)
+            .themedCard()
+    }
+
+    // MARK: The two bars you are in (middle)
+
+    private func practiceCard(_ song: Song) -> some View {
         VStack(spacing: 10) {
-            HStack(alignment: .top) {
-                counterButton
+            HStack(alignment: .center) {
+                Picker("View", selection: $showsNotation) {
+                    Text("Grid").tag(false)
+                    Text("Notation").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 150)
                 Spacer()
                 beatDots(song)
             }
@@ -64,53 +79,69 @@ struct PlayerView: View {
                 .transition(.opacity)
             }
 
-            if engine.bars.isEmpty {
-                Text("No bar lines yet. Detect the beats in Study > Beat grid.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.chrome)
-            } else {
-                BarLane(engine: engine) { index in
-                    app.noteTarget = NoteTarget(barIndex: index, noteID: engine.notesInBar(index).first?.id)
-                }
-            }
-
-            TimelineBar(engine: engine, scrubbing: $scrubbing, scrubValue: $scrubValue)
+            barsArea
         }
         .themedCard()
         .animation(.default, value: app.noteTarget)
     }
 
-    /// Big bar number (top left). It takes the color of the note in the current bar.
-    /// Tapping it (or the plus) toggles the note editor for the current bar.
-    private var counterButton: some View {
-        let index = engine.currentBarIndex
-        let noteColor = index >= 0 ? engine.noteColor(inBar: index) : nil
-        return Button {
-            if app.noteTarget != nil {
-                app.noteTarget = nil
+    /// Grid: the current and next bar as full Study rows. Notation: the same two bars as one line (picker above).
+    @ViewBuilder
+    private var barsArea: some View {
+        if engine.bars.isEmpty {
+            Text("No bar lines yet. Detect the beats in Study > Beat grid.")
+                .font(.caption)
+                .foregroundStyle(Theme.chrome)
+        } else if showsNotation {
+            if BravuraFont.shared.isAvailable {
+                NotationPairView(engine: engine,
+                                 barsInView: barsShown,
+                                 onSeek: { engine.seekToBar($0) },
+                                 onNote: { index in
+                                     app.noteTarget = NoteTarget(barIndex: index, noteID: engine.notesInBar(index).first?.id)
+                                 })
             } else {
-                let bar = max(engine.currentBarIndex, 0)
-                app.noteTarget = NoteTarget(barIndex: bar, noteID: engine.notesInBar(bar).first?.id)
+                Text("The notation font (Resources/Bravura.otf) is not in the app. Run ./build.sh regen and rebuild.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.chrome)
+                    .multilineTextAlignment(.center)
             }
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(index >= 0 ? "BAR" : "COUNT-IN")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.chrome)
-                    Text(index >= 0 ? "\(engine.barNumber(forIndex: index))" : "–")
-                        .font(.system(size: 46, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(noteColor ?? Theme.cream)
-                }
-                Image(systemName: app.noteTarget == nil ? "plus.circle.fill" : "xmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(noteColor ?? FlagColor.color(named: UserDefaults.standard.string(forKey: AppSettings.flagColorKey)))
-            }
-            .contentShape(Rectangle())
+        } else {
+            miniBars
         }
-        .buttonStyle(.plain)
-        .disabled(engine.bars.isEmpty)
+    }
+
+    /// The current bar and the next ones as full Study rows - the same looks, taps and notes as the Study page.
+    /// Always three (user decision, v21); only the first carries the lane legend. During the count-in these are
+    /// the first bars; past the end of the song the empty slots are placeholders with a FIXED height (a flexible
+    /// frame would collapse under the page ScrollView's indefinite proposal - see the v19 notation bug).
+    private var miniBars: some View {
+        let base = max(engine.currentBarIndex, 0)
+        return HStack(spacing: 6) {
+            ForEach(0..<barsShown, id: \.self) { slot in
+                let index = base + slot
+                if index < engine.bars.count {
+                    StudyBarRow(engine: engine, index: index, shade: loopShade(index), laneLabels: slot == 0)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Theme.surface.opacity(0.5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Theme.separator.opacity(0.6), lineWidth: 0.5)
+                        )
+                        .frame(maxWidth: .infinity)
+                        .frame(height: studyRowPlaceholderHeight)
+                }
+            }
+        }
+    }
+
+    /// The player always shows exactly three bars (v21; was the measured 2-or-3 of v20).
+    private var barsShown: Int { 3 }
+
+    private func loopShade(_ index: Int) -> LoopShade {
+        engine.isInLoop(bar: index) ? .saved(enabled: engine.loopEnabled) : .none
     }
 
     private func beatDots(_ song: Song) -> some View {
@@ -202,149 +233,6 @@ struct PlayerView: View {
         }
         .padding()
         .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - Next four bars (draggable, snapping)
-
-/// The current bar plus the next three, as a thin strip. Drag it left or right to move through the song; on release
-/// playback jumps to the bar you landed on, snapped to the first count of a bar, or of a 4 / 8 / 16 bar section.
-/// Flagged bars are filled with their note color and show the note text.
-struct BarLane: View {
-    @ObservedObject var engine: PlayerEngine
-    let onSelect: (Int) -> Void
-
-    @AppStorage(AppSettings.laneSnapKey) private var snap = 1
-    @State private var dragStartIndex: Int?
-    @State private var previewTarget: Int?
-
-    var body: some View {
-        VStack(spacing: 6) {
-            GeometryReader { geo in
-                lane(width: geo.size.width)
-            }
-            .frame(height: 40)
-            snapPicker
-        }
-    }
-
-    private func lane(width: CGFloat) -> some View {
-        let current = engine.currentBarIndex
-        let base = previewTarget ?? max(current, 0)
-        let cellWidth = max(width / 4, 1)
-        return HStack(spacing: 5) {
-            ForEach(0..<4, id: \.self) { offset in
-                cell(index: base + offset, offset: offset,
-                     isCurrent: previewTarget == nil && current >= 0 && offset == 0,
-                     isTarget: previewTarget != nil && offset == 0)
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .onChanged { g in
-                    if dragStartIndex == nil { dragStartIndex = max(engine.currentBarIndex, 0) }
-                    let moved = Int((-g.translation.width / cellWidth).rounded())
-                    previewTarget = BarSnap.target(currentIndex: dragStartIndex ?? 0,
-                                                   offsetBars: moved,
-                                                   snap: snap,
-                                                   barCount: engine.bars.count,
-                                                   numberShift: engine.song?.barNumberShift ?? 0)
-                }
-                .onEnded { _ in
-                    if let target = previewTarget { engine.seekToBar(target) }
-                    previewTarget = nil
-                    dragStartIndex = nil
-                }
-        )
-    }
-
-    private var snapPicker: some View {
-        HStack(spacing: 6) {
-            Text("Snap")
-                .font(.caption2)
-                .foregroundStyle(Theme.chrome)
-            ForEach([1, 4, 8, 16], id: \.self) { n in
-                Button {
-                    snap = n
-                } label: {
-                    Text(n == 1 ? "Bar" : "\(n)")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(snap == n ? Color.black.opacity(0.85) : Theme.cream)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(snap == n ? Theme.bronze : Theme.surface2))
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer()
-            if let target = previewTarget {
-                Text("release: bar \(engine.barNumber(forIndex: target))")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Theme.brass)
-            } else {
-                Text("drag to jump")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.chrome)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cell(index: Int, offset: Int, isCurrent: Bool, isTarget: Bool) -> some View {
-        if index >= engine.bars.count {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Theme.surface2.opacity(0.5))
-                .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
-        } else {
-            let notes = engine.notesInBar(index)
-            let hasNote = !notes.isEmpty
-            let noteColor = engine.noteColor(inBar: index) ?? Theme.brass
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 3) {
-                    Text("\(engine.barNumber(forIndex: index))")
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                    Spacer(minLength: 0)
-                    if hasNote {
-                        Image(systemName: "flag.fill")
-                            .font(.system(size: 10))
-                    }
-                }
-                Text(hasNote ? notes.map { $0.text }.joined(separator: " / ") : " ")
-                    .font(.system(size: 10))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if isCurrent {
-                    ProgressView(value: barProgress(index))
-                        .progressViewStyle(.linear)
-                        .tint(hasNote ? Color.black.opacity(0.7) : Theme.bronze)
-                        .scaleEffect(x: 1, y: 0.6, anchor: .center)
-                } else {
-                    Color.clear.frame(height: 3)
-                }
-            }
-            .foregroundStyle(hasNote ? Color.black.opacity(0.85) : Theme.cream)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(hasNote ? noteColor
-                                  : (isCurrent ? Theme.bronze.opacity(0.22) : Theme.surface2))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(isCurrent ? Theme.bronze : (isTarget ? Theme.brass : Color.clear), lineWidth: 2)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture { onSelect(index) }
-        }
-    }
-
-    private func barProgress(_ index: Int) -> Double {
-        guard let start = engine.barStart(index) else { return 0 }
-        let end = engine.barEnd(index)
-        guard end > start else { return 0 }
-        return min(max((engine.position - start) / (end - start), 0), 1)
     }
 }
 

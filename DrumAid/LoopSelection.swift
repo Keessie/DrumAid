@@ -8,13 +8,16 @@ struct BarFramesKey: PreferenceKey {
     }
 }
 
-/// Section repeat selection: press and hold ANYWHERE on a bar, then drag over the bars you want; it snaps to whole bars and the list
-/// scrolls by itself when the finger nears the top or bottom edge. Releasing sets the loop (and switches it on). A press released
-/// without moving selects that one bar. While you drag, `draft` shows the selection.
-/// `barAt` converts a point in `space` (the coordinate space of the scrolling content) to a bar index.
+/// Section repeat selection: press and hold ANYWHERE on a bar - the default range of `LoopSelection.defaultBars` bars is
+/// highlighted right away - then drag over the bars to adjust it; it snaps to whole bars and the list scrolls by itself when
+/// the finger nears the top or bottom edge. Releasing sets the loop (and switches it on); a press released without dragging
+/// keeps the default range. While you drag, `draft` shows the selection.
+/// `barAt` converts a point in `space` (the coordinate space of the scrolling content) to a bar index; `barCount` clamps the
+/// default range near the end of the song.
 struct LoopSelectionModifier: ViewModifier {
     let space: String
     let barAt: (CGPoint) -> Int?
+    let barCount: Int
     let scroller: ScrollDriver
     @Binding var draft: ClosedRange<Int>?
     let onCommit: (ClosedRange<Int>) -> Void
@@ -36,34 +39,50 @@ struct LoopSelectionModifier: ViewModifier {
                         driver.setDraft = { draft = $0 }
                         driver.scroller = scroller
                         driver.anchorBar = a
+                        driver.expandedEnd = LoopSelectionModifier.defaultEnd(anchor: a, barCount: barCount)
                         driver.start()
                     }
                     driver.lastX = drag.location.x
                     driver.lastViewportY = drag.location.y - scroller.offsetY
-                    draft = min(a, b)...max(a, b)
+                    driver.applyDraft(a: a, b: b)
                 }
                 .onEnded { value in
                     let wasBegan = began
                     began = false
                     let anchor = driver.anchorBar
+                    let expandedEnd = driver.expandedEnd
+                    let moved = driver.moved
                     let lastPoint = CGPoint(x: driver.lastX, y: driver.lastViewportY + scroller.offsetY)
                     driver.stop()
                     draft = nil
                     guard case .second(true, let drag?) = value else { return }
                     // the end bar is where the finger is now in the (possibly autoscrolled) content
                     let end = wasBegan ? (barAt(lastPoint) ?? anchor) : barAt(drag.location)
-                    guard let a = anchor ?? barAt(drag.startLocation), let b = end else { return }
+                    guard let a = anchor ?? barAt(drag.startLocation) else { return }
+                    // never left the anchor bar? then commit the default length, not a single bar
+                    let b = moved ? (end ?? a) : (expandedEnd ?? end ?? a)
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onCommit(min(a, b)...max(a, b))
                 }
         )
     }
+
+    /// The end of the default selection: `LoopSelection.defaultBars` bars starting at the pressed bar, clamped to the song.
+    static func defaultEnd(anchor: Int, barCount: Int) -> Int {
+        max(min(anchor + LoopSelection.defaultBars - 1, max(barCount - 1, anchor)), anchor)
+    }
+}
+
+/// A section repeat starts at this many bars from the pressed bar; dragging adjusts from there.
+enum LoopSelection {
+    static let defaultBars = 8
 }
 
 extension View {
-    func loopSelection(space: String, barAt: @escaping (CGPoint) -> Int?, scroller: ScrollDriver,
+    func loopSelection(space: String, barAt: @escaping (CGPoint) -> Int?, barCount: Int, scroller: ScrollDriver,
                        draft: Binding<ClosedRange<Int>?>, onCommit: @escaping (ClosedRange<Int>) -> Void) -> some View {
-        modifier(LoopSelectionModifier(space: space, barAt: barAt, scroller: scroller, draft: draft, onCommit: onCommit))
+        modifier(LoopSelectionModifier(space: space, barAt: barAt, barCount: barCount, scroller: scroller,
+                                       draft: draft, onCommit: onCommit))
     }
 }
 
@@ -109,7 +128,7 @@ struct LoopChip: View {
             HStack(spacing: 6) {
                 Image(systemName: "repeat")
                     .font(.system(size: 12, weight: .semibold))
-                Text("Loop: press and hold a bar, then drag over the bars")
+                Text("Loop: press and hold a bar (\(LoopSelection.defaultBars) bars), drag to adjust")
                     .font(.caption2)
                 Spacer()
             }

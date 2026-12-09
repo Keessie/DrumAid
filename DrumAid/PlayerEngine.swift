@@ -659,6 +659,15 @@ final class PlayerEngine: ObservableObject {
         onSongChanged?(s)
     }
 
+    /// Moves every bar line one beat earlier / later in the VIEW: chooses which beat is shown as "1". The notes, bar
+    /// numbers, loops and the drawn playhead follow the new bar structure; NO audio timing changes - hit times, clicks
+    /// and hit ticks keep their places. The fix when a song's upbeat is drawn as beat 1 but really is, say, beat 3.
+    func shiftDownbeat(by delta: Int) {
+        guard let s = song, let detected = s.detectedBeats, !detected.isEmpty else { return }
+        let d = BeatTools.downbeatIndex(detected) + delta
+        commitDetected(BeatTools.relabel(detected, beatsPerBar: s.beatsPerBar, downbeatIndex: d))
+    }
+
     /// The beat nearest to `time` becomes a downbeat (long-press on a beat in the Study grid: any beat, not only each 4th bar).
     func setDownbeat(nearTime time: Double) {
         guard let s = song, let detected = s.detectedBeats, !detected.isEmpty,

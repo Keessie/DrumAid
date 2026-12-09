@@ -17,7 +17,7 @@ struct DrumHit: Codable, Equatable {
 
 enum DrumClass {
     static let names = ["kick", "snare", "toms", "hi-hat", "cymbals"]
-    static let shortNames = ["KD", "SD", "TT", "HH", "CY"]
+    static let shortNames = ["BD", "SD", "TT", "HH", "CY"]   // BD = bass drum (was "KD" before v20)
     static let midiNotes = [35, 38, 47, 42, 49]
 }
 

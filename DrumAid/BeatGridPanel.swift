@@ -77,15 +77,16 @@ struct TimingRow: View {
     }
 }
 
-/// Millisecond correction slider with a whole-beat step button on each side: [-beat] ----o---- [+beat].
+/// Millisecond correction slider with optional whole-beat step buttons on each side: [-beat] ----o---- [+beat].
 /// The slider covers `-range...range` ms (one beat of the song); the value can be beyond it (after beat steps).
+/// `onBeat: nil` hides the two beat buttons; `beatButtonsEnabled: false` greys them out.
 struct TimingSlider: View {
     let title: String
     let value: Double                 // ms, as currently applied
     let range: Double                 // ms
     var valueText: String? = nil      // shown instead of the plain ms value (e.g. "+2 beat  -12 ms")
     var beatButtonsEnabled = true
-    let onBeat: (Int) -> Void
+    var onBeat: ((Int) -> Void)? = nil
     let onChange: (Double) -> Void    // live while dragging
     let onCommit: () -> Void          // finger lifted
     let onReset: () -> Void
@@ -104,10 +105,12 @@ struct TimingSlider: View {
                     .controlSize(.mini)
             }
             HStack(spacing: 6) {
-                Button("-beat") { onBeat(-1) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!beatButtonsEnabled)
+                if let onBeat {
+                    Button("-beat") { onBeat(-1) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!beatButtonsEnabled)
+                }
                 Slider(value: Binding(get: { min(max(value, -range), range) },
                                       set: { onChange($0) }),
                        in: -range...range,
@@ -116,20 +119,25 @@ struct TimingSlider: View {
                            if !editing { onCommit() }
                        })
                     .tint(Theme.bronze)
-                Button("+beat") { onBeat(1) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!beatButtonsEnabled)
+                if let onBeat {
+                    Button("+beat") { onBeat(1) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!beatButtonsEnabled)
+                }
             }
         }
     }
 }
 
-/// Alignment tools for the Study page. Two independent things:
+/// Alignment tools for the Study page. Two rows, each with a ms slider and -beat/+beat:
 /// * Metronome timing: the ms slider shifts the whole beat grid (bar lines + click) in time; -beat/+beat move only the
-///   high beep (the accent) to another beat - the bar lines, bar numbers and the transcription stay where they are.
-///   Which beat is "1" (the bar lines themselves) is set with the Downbeat buttons below.
-/// * Transcription timing: the drum hits, in steps of 3 ms or a whole beat. This never moves the beat grid.
+///   high beep (the accent) to another beat - nothing else moves.
+/// * Transcription timing: the ms slider nudges the drum hits against the audio; -beat/+beat choose which beat is SHOWN
+///   as "1" - purely the view: bar lines, bar numbers, the notes' place in the bars, the loops and the drawn playhead
+///   follow, while every audio timing stays put. They need detected beats (greyed out without them). The high beep
+///   follows the new downbeat unless the metronome row has an accent shift of its own.
+/// ("Beat 1 = here" / "Bar 1 = here" were removed at the user's request - the step buttons do the job.)
 struct BeatGridPanel: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var engine: PlayerEngine
@@ -141,12 +149,6 @@ struct BeatGridPanel: View {
         String(format: "grid %+d  ·  hits %+d ms",
                Int(engine.metronomeOffsetMs.rounded()),
                Int((engine.totalHitOffset * 1000).rounded()))
-    }
-
-    private var hitValueText: String {
-        let n = engine.songHitBeatShift
-        let fine = String(format: "%+.0f ms", engine.songHitOffsetMs)
-        return n == 0 ? fine : String(format: "%+ld beat  ", n) + fine
     }
 
     private var metronomeValueText: String {
@@ -178,8 +180,8 @@ struct BeatGridPanel: View {
                         TimingSlider(title: "Transcription timing",
                                      value: engine.songHitOffsetMs,
                                      range: beatRangeMs,
-                                     valueText: hitValueText,
-                                     onBeat: { engine.shiftHitsByBeat($0) },
+                                     beatButtonsEnabled: engine.usesDetectedBeats,
+                                     onBeat: { engine.shiftDownbeat(by: $0) },
                                      onChange: { engine.setSongHitOffset($0, persist: false) },
                                      onCommit: { engine.commitTimingEdit() },
                                      onReset: { engine.resetSongHitTiming() })
@@ -213,10 +215,6 @@ struct BeatGridPanel: View {
                     Text("Beats per bar: \(song.beatsPerBar)  (\(song.meterLabel))")
                         .font(.caption)
                 }
-                GridRow(title: "Downbeat", actions: [
-                    GridAction(id: "beat1", title: "Beat 1 = here") { engine.setDownbeatHere() },
-                    GridAction(id: "bar1", title: "Bar 1 = here") { engine.setBarNumberHere() }
-                ])
             } else {
                 Button {
                     app.analyzeBeats(for: song)

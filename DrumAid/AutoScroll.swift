@@ -88,12 +88,17 @@ final class LoopSelectionDriver {
     var barAt: ((CGPoint) -> Int?)?
     var setDraft: ((ClosedRange<Int>?) -> Void)?
     weak var scroller: ScrollDriver?
+    /// While the finger is still on the anchor bar the selection keeps this default length (the "8 bars" draft).
+    var expandedEnd: Int?
+    /// Latched: once the selection reached another bar, the finger is tracked exactly for the rest of the gesture.
+    var moved = false
 
     private let edge: CGFloat = 90
     private let maxSpeed: CGFloat = 1_100        // points per second at the very edge
 
     func start() {
         guard timer == nil else { return }
+        moved = false
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.tick() }
     }
 
@@ -101,6 +106,8 @@ final class LoopSelectionDriver {
         timer?.invalidate()
         timer = nil
         anchorBar = nil
+        expandedEnd = nil
+        moved = false
     }
 
     private func tick() {
@@ -121,6 +128,19 @@ final class LoopSelectionDriver {
     func updateDraft() {
         guard let scroller = scroller, let a = anchorBar,
               let b = barAt?(CGPoint(x: lastX, y: lastViewportY + scroller.offsetY)) else { return }
+        applyDraft(a: a, b: b)
+    }
+
+    /// The shared draft rule: while the finger is on the anchor bar the selection keeps the default length; once it
+    /// reaches another bar it tracks the finger exactly (latched for the gesture).
+    func applyDraft(a: Int, b: Int) {
+        if !moved {
+            if b == a {
+                if let e = expandedEnd { setDraft?(a...e) }
+                return
+            }
+            moved = true
+        }
         setDraft?(min(a, b)...max(a, b))
     }
 }

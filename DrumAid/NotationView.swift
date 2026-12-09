@@ -329,6 +329,81 @@ struct NotationSystemView: View, Equatable {
     }
 }
 
+/// Position of the playhead across a bar (0...1, by beats, the same mapping as the grid). Shared by the Study list
+/// and the Player's two-bar notation line.
+func notationPlayheadFraction(engine: PlayerEngine, times: [Double]) -> Double? {
+    let p = engine.position
+    guard times.count >= 2, p >= times[0] - 0.02, p <= times[times.count - 1] else { return nil }
+    var j = 0
+    while j + 2 < times.count && times[j + 1] <= p { j += 1 }
+    let span = times[j + 1] - times[j]
+    guard span > 0 else { return nil }
+    let beats = Double(j) + min(max((p - times[j]) / span, 0), 1)
+    return min(max(beats / Double(times.count - 1), 0), 1)
+}
+
+/// The current and the next bars (two or three, as fitted) as ONE line of notation - the Player page's Notation mode.
+/// The same painter, taps (top area = note editor, the rest = jump to the bar) and playhead as the Study list; the time
+/// signature is shown because this is a line of its own.
+/// The staff size follows the card width, measured with a preference key (the BarFramesKey pattern of StudyView):
+/// the view itself is the height-definite NotationSystemView, so it can live in the player's VStack/ScrollView
+/// without collapsing - a bare GeometryReader there would get an indefinite height and vanish.
+private struct NotationPairWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+struct NotationPairView: View {
+    @ObservedObject var engine: PlayerEngine
+    let barsInView: Int             // two or three, from the Player's measured card width
+    let onSeek: (Int) -> Void
+    let onNote: (Int) -> Void
+
+    @State private var cardWidth: CGFloat = 0
+
+    /// The staff-space formula of NotationLayout.plan, pinned to `barsInView`; before the first measurement a typical
+    /// phone value is used, corrected by the preference right after.
+    private var space: CGFloat {
+        guard cardWidth > 0 else { return 6 }
+        return min(max(cardWidth / (25 * CGFloat(barsInView) + 9), 5), 11)
+    }
+
+    var body: some View {
+        NotationSystemView(data: data, space: space, perSystem: barsInView, onSeek: onSeek, onNote: onNote)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: NotationPairWidthKey.self, value: geo.size.width)
+                }
+            )
+            .onPreferenceChange(NotationPairWidthKey.self) { cardWidth = $0 }
+    }
+
+    private var data: NotationSystemData {
+        let base = max(engine.currentBarIndex, 0)
+        let compound = engine.song?.isTernary ?? false
+        var items: [NotationBarItem] = []
+        for index in base..<(base + barsInView) where index < engine.bars.count {
+            let times = engine.beatTimesInBar(index)
+            let notes = engine.notesInBar(index)
+            items.append(NotationBarItem(
+                index: index,
+                number: engine.barNumber(forIndex: index),
+                bar: DrumNotation.quantizeBar(beatTimes: times, hits: engine.hits, compound: compound),
+                flagText: notes.first?.text,
+                flagColor: engine.noteColor(inBar: index),
+                playhead: index == engine.currentBarIndex ? notationPlayheadFraction(engine: engine, times: times) : nil,
+                loop: engine.isInLoop(bar: index) ? .saved(enabled: engine.loopEnabled) : .none))
+        }
+        var top: Int?
+        var bottom: Int?
+        if let song = engine.song {
+            top = compound ? song.beatsPerBar * 3 : song.beatsPerBar
+            bottom = compound ? 8 : 4
+        }
+        return NotationSystemData(bars: items, timeTop: top, timeBottom: bottom)
+    }
+}
+
 /// The notation page: all bars of the song (2 per line on a phone, 3-4 on an iPad), following the playhead.
 struct NotationListView: View {
     @EnvironmentObject var app: AppModel
@@ -340,9 +415,10 @@ struct NotationListView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let plan = NotationLayout.plan(width: geo.size.width)
-            let perSystem = plan.perSystem
-            let space = plan.space
+            // Three bars per line at every width (v21, user request); the staff space follows the plan's formula
+            // pinned at 3 bars, clamped 5...11 - the same math as the Player's NotationPairView.
+            let perSystem = 3
+            let space = min(max(geo.size.width / (25 * CGFloat(perSystem) + 9), 5), 11)
             let rows = (engine.bars.count + perSystem - 1) / perSystem
             let compound = engine.song?.isTernary ?? false
             let current = engine.currentBarIndex
@@ -367,6 +443,7 @@ struct NotationListView: View {
                     .loopSelection(space: "notationContent",
                                    barAt: { barIndex(at: $0, width: geo.size.width, perSystem: perSystem, space: space,
                                                      rows: rows, compound: compound) },
+                                   barCount: engine.bars.count,
                                    scroller: scroller,
                                    draft: $draftLoop,
                                    onCommit: { engine.setLoop(from: $0.lowerBound, to: $0.upperBound) })
@@ -399,7 +476,7 @@ struct NotationListView: View {
                 bar: DrumNotation.quantizeBar(beatTimes: times, hits: engine.hits, compound: compound),
                 flagText: notes.first?.text,
                 flagColor: engine.noteColor(inBar: index),
-                playhead: index == current ? playheadFraction(times: times) : nil,
+                playhead: index == current ? notationPlayheadFraction(engine: engine, times: times) : nil,
                 loop: loopShade(index)))
         }
         var top: Int?
@@ -428,17 +505,5 @@ struct NotationListView: View {
         let k = point.x < layout.barsLeft ? 0 : min(perSystem - 1, max(0, Int((point.x - layout.barsLeft) / layout.barWidth)))
         let index = row * perSystem + k
         return index < engine.bars.count ? index : engine.bars.count - 1
-    }
-
-    /// Position of the playhead across a bar (0...1, by beats, the same mapping as the grid).
-    private func playheadFraction(times: [Double]) -> Double? {
-        let p = engine.position
-        guard times.count >= 2, p >= times[0] - 0.02, p <= times[times.count - 1] else { return nil }
-        var j = 0
-        while j + 2 < times.count && times[j + 1] <= p { j += 1 }
-        let span = times[j + 1] - times[j]
-        guard span > 0 else { return nil }
-        let beats = Double(j) + min(max((p - times[j]) / span, 0), 1)
-        return min(max(beats / Double(times.count - 1), 0), 1)
     }
 }
